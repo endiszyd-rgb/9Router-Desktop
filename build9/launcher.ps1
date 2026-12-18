@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $root=Join-Path $env:LOCALAPPDATA '9RouterDesktop'
 $exe=Join-Path $root '9RouterDesktop.exe'
-$launcherVersion='1.4.0'
+$launcherVersion='1.4.1'
 $updateRepo='endiszyd-rgb/9Router-Desktop'
 $source=$env:ROUTERDESKTOP_EXE
 if(!$source){$source=Join-Path $PSScriptRoot '9Router_Desktop_Setup_x64.exe'}
@@ -45,7 +45,8 @@ function GetLauncherRelease {
   $exeAsset=$release.assets|Where-Object {$_.name -eq '9Router_Desktop_Setup_x64.exe'}|Select-Object -First 1
   $shaAsset=$release.assets|Where-Object {$_.name -eq '9Router_Desktop_Setup_x64.exe.sha256'}|Select-Object -First 1
   if(!$exeAsset -or !$shaAsset){throw 'W wydaniu brakuje EXE lub pliku SHA-256.'}
-  $shaText=(Invoke-WebRequest -UseBasicParsing -Uri $shaAsset.browser_download_url -Headers $headers -TimeoutSec 30).Content
+  $shaResponse=Invoke-WebRequest -UseBasicParsing -Uri $shaAsset.browser_download_url -Headers $headers -TimeoutSec 30
+  $shaText=if($shaResponse.Content -is [byte[]]){[Text.Encoding]::UTF8.GetString($shaResponse.Content)}else{[string]$shaResponse.Content}
   $match=[regex]::Match([string]$shaText,'(?i)\b([a-f0-9]{64})\b')
   if(!$match.Success){throw 'Plik kontrolny wydania nie zawiera prawidłowej sumy SHA-256.'}
   [pscustomobject]@{Version=$version;Url=$exeAsset.browser_download_url;Sha=$match.Groups[1].Value.ToLowerInvariant();Size=[int64]$exeAsset.size;Notes=[string]$release.body}
