@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $root=Join-Path $env:LOCALAPPDATA '9RouterDesktop'
 $exe=Join-Path $root '9RouterDesktop.exe'
-$launcherVersion='1.4.1'
+$launcherVersion='1.4.2'
 $updateRepo='endiszyd-rgb/9Router-Desktop'
 $source=$env:ROUTERDESKTOP_EXE
 if(!$source){$source=Join-Path $PSScriptRoot '9Router_Desktop_Setup_x64.exe'}
@@ -238,20 +238,40 @@ function PackageInstall {
   $env:PATH=(Split-Path $node)+';'+$env:PATH
   $env:npm_config_registry='https://registry.npmjs.org/'
   $env:npm_config_update_notifier='false'
-  Log "Instalowanie 9Router $version z npm. Zwykle trwa 3-10 minut."
-  $p=Start-Process -FilePath $node -ArgumentList @(('"{0}"' -f $npm),'install','--prefix',('"{0}"' -f $stage),'--no-audit','--no-fund','--registry=https://registry.npmjs.org/',("9router@"+$version),'qrcode@1.5.4') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $root 'npm-out.log') -RedirectStandardError (Join-Path $root 'npm-error.log')
-  $deadline=(Get-Date).AddMinutes(20)
+  $outLog=Join-Path $root 'npm-out.log'
+  $errLog=Join-Path $root 'npm-error.log'
+  Remove-Item $outLog,$errLog -Force -ErrorAction SilentlyContinue
+  Log "Instalowanie 9Router $version z npm. Pomijam wadliwy etap postinstall; zwykle trwa 2-8 minut."
+  $npmArgs=@(('"{0}"' -f $npm),'install','--prefix',('"{0}"' -f $stage),'--ignore-scripts','--omit=optional','--no-audit','--no-fund','--progress=false','--loglevel=verbose','--fetch-retries=2','--fetch-timeout=120000','--registry=https://registry.npmjs.org/',("9router@"+$version),'qrcode@1.5.4')
+  $p=Start-Process -FilePath $node -ArgumentList $npmArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+  $deadline=(Get-Date).AddMinutes(30)
   $nextUpdate=(Get-Date).AddSeconds(30)
+  $lastBytes=-1L
+  $lastProgress=Get-Date
   while(!$p.HasExited){
     if((Get-Date) -ge $deadline){
       Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/PID',([string]$p.Id),'/T','/F') -WindowStyle Hidden -Wait | Out-Null
-      throw 'Instalacja npm przekroczyła 20 minut i została zatrzymana. Sprawdź npm-error.log.'
+      throw 'Instalacja npm przekroczyła 30 minut i została zatrzymana. Sprawdź npm-out.log oraz npm-error.log.'
     }
-    if((Get-Date) -ge $nextUpdate){Log 'Instalacja nadal pracuje...';$nextUpdate=(Get-Date).AddSeconds(30)}
+    if((Get-Date) -ge $nextUpdate){
+      $bytes=0L
+      if(Test-Path $outLog){$bytes+=(Get-Item $outLog).Length}
+      if(Test-Path $errLog){$bytes+=(Get-Item $errLog).Length}
+      if($bytes -gt $lastBytes){$lastBytes=$bytes;$lastProgress=Get-Date}
+      $last=''
+      if(Test-Path $errLog){$last=(Get-Content $errLog -Tail 1 -ErrorAction SilentlyContinue)}
+      if(!$last -and (Test-Path $outLog)){$last=(Get-Content $outLog -Tail 1 -ErrorAction SilentlyContinue)}
+      if($last){Log ('npm: '+([string]$last).Trim())}else{Log ("npm pracuje; zapisano $bytes bajtów logu...")}
+      if(((Get-Date)-$lastProgress).TotalMinutes -ge 8){
+        Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/PID',([string]$p.Id),'/T','/F') -WindowStyle Hidden -Wait | Out-Null
+        throw 'npm nie wykazał postępu przez 8 minut. Proces zatrzymano; sprawdź npm-out.log i połączenie z registry.npmjs.org.'
+      }
+      $nextUpdate=(Get-Date).AddSeconds(30)
+    }
     Start-Sleep -Seconds 1
     $p.Refresh()
   }
-  if($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $stage 'node_modules\9router\cli.js'))){throw "Instalacja npm nie powiodła się (kod $($p.ExitCode)). Sprawdź npm-error.log."}
+  if($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $stage 'node_modules\9router\cli.js'))){throw "Instalacja npm nie powiodła się (kod $($p.ExitCode)). Sprawdź npm-out.log i npm-error.log."}
   if(Test-Path $old){Remove-Item $old -Recurse -Force}
   if(Test-Path $router){Move-Item $router $old}
   try{Move-Item $stage $router}catch{if(Test-Path $old){Move-Item $old $router};throw}
