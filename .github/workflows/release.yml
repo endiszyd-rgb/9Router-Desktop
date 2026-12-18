@@ -1,0 +1,70 @@
+name: Build and publish Windows launcher
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils zip
+          python -m pip install --disable-pip-version-check pillow
+
+      - name: Verify tag matches launcher version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          python - <<'PY'
+          import os, re, pathlib
+          source = pathlib.Path('build9/launcher.ps1').read_text(encoding='utf-8')
+          version = re.search(r"\$launcherVersion='([^']+)'", source).group(1)
+          tag = os.environ['GITHUB_REF_NAME'].removeprefix('v')
+          if version != tag:
+              raise SystemExit(f'Tag v{tag} does not match launcher {version}')
+          print(f'Building launcher {version}')
+          PY
+
+      - name: Build and verify EXE
+        run: |
+          python build9/build.py
+          file 9Router_Desktop_Setup_x64.exe
+          objdump -p 9Router_Desktop_Setup_x64.exe | grep -q "Windows GUI"
+          sha256sum 9Router_Desktop_Setup_x64.exe > 9Router_Desktop_Setup_x64.exe.sha256
+          zip -j 9Router_Desktop_Source.zip \
+            build9/launcher.ps1 build9/stub.S build9/build.py build9/README.txt
+          unzip -t 9Router_Desktop_Source.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            9Router_Desktop_Setup_x64.exe \
+            9Router_Desktop_Setup_x64.exe.sha256 \
+            9Router_Desktop_Source.zip \
+            --title "9Router Desktop $GITHUB_REF_NAME" \
+            --generate-notes
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9Router-Desktop-Windows
+          path: |
+            9Router_Desktop_Setup_x64.exe
+            9Router_Desktop_Setup_x64.exe.sha256
+            9Router_Desktop_Source.zip
+
