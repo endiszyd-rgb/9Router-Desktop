@@ -1,0 +1,7 @@
+*.exe
+*.zip
+*.sha256
+build9/*.o
+build9/*.bin
+__pycache__/
+
